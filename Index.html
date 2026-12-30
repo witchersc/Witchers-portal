@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Witchers Transportation Portal</title>
+<style>
+body{font-family:Arial;background:#eef2f6;color:#17283b;margin:0;padding:16px}
+main{max-width:750px;margin:auto}
+header{background:#173653;color:white;padding:22px;border-radius:12px}
+section{background:white;padding:20px;margin:16px 0;border-radius:12px}
+label{display:block;margin-top:12px}
+input,select{width:100%;padding:12px;margin-top:6px;border:1px solid #bbb;border-radius:6px;box-sizing:border-box;font-size:16px}
+button{background:#17466c;color:white;padding:12px;border:0;border-radius:7px;margin-top:12px;font-size:16px;cursor:pointer}
+#total{font-size:32px;color:#16834a;font-weight:bold}
+article{border-top:1px solid #ddd;padding:12px 0}
+small{color:#687786}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>WITCHERS LLC</h1>
+Transportation Portal
+</header>
+
+<section>
+<small>Demo only. Do not enter real patient information.</small>
+<br>
+<button onclick="admin.hidden=true">Facility Portal</button>
+<button onclick="admin.hidden=false;render()">Admin Portal</button>
+</section>
+
+<section>
+<h2>Trip Booking</h2>
+
+<label>Facility Name</label>
+<input id="facility" placeholder="Demo Senior Living">
+
+<label>Pickup Address</label>
+<input id="origin">
+
+<label>Destination Address</label>
+<input id="destination">
+
+<label>Pickup Date & Time</label>
+<input id="pickup" type="datetime-local">
+
+<label>Transportation Type</label>
+<select id="service">
+<option value="a">Ambulatory</option>
+<option value="w">Wheelchair</option>
+</select>
+
+<label>Trip Type</label>
+<select id="legs">
+<option value="1">One Way</option>
+<option value="2">Round Trip</option>
+</select>
+
+<label>Outbound Miles</label>
+<input id="miles" type="number" min="0" value="10">
+
+<label>Return Miles (Round Trip)</label>
+<input id="returnMiles" type="number" min="0" value="10">
+
+<label>Waiting Minutes</label>
+<input id="waiting" type="number" min="0" value="0">
+
+<button onclick="calculate()">Calculate Price</button>
+
+<p id="details"></p>
+<p id="total">$0.00</p>
+
+<button onclick="book()">Request Booking</button>
+<p id="message"></p>
+</section>
+
+<section id="admin" hidden>
+<h2>Admin Dashboard</h2>
+<h3>Rate Settings</h3>
+<div id="settings"></div>
+<button onclick="saveRates()">Save Rates</button>
+
+<h3>Booking Requests</h3>
+<div id="requests"></div>
+</section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+
+const defaults={
+ap:35,am:3.5,
+wp:40,wm:4,
+ac:20,wc:25,
+wait:5,interval:15,
+urgent:50,multiplier:1.5,
+hours:48
+};
+
+let rates=JSON.parse(
+localStorage.getItem("witchersRates")||"null"
+)||defaults;
+
+let bookings=JSON.parse(
+localStorage.getItem("witchersBookings")||"[]"
+);
+
+const labels={
+ap:"Ambulatory Pickup",
+am:"Ambulatory Per Mile",
+wp:"Wheelchair Pickup",
+wm:"Wheelchair Per Mile",
+ac:"Ambulatory Cancellation / No-show",
+wc:"Wheelchair Cancellation / No-show",
+wait:"Waiting Fee Per Block",
+interval:"Waiting Block Minutes",
+urgent:"Urgent Fee Per Direction",
+multiplier:"Urgent Mileage Multiplier",
+hours:"Urgent / Cancellation Threshold Hours"
+};
+
+function money(n){
+return "$"+n.toFixed(2);
+}
+
+function calculate(){
+const date=new Date($("pickup").value);
+const hours=(date-Date.now())/3600000;
+
+if(!Number.isFinite(hours)||hours<0){
+$("details").textContent="Select a future pickup date.";
+$("total").textContent="--";
+return null;
+}
+
+const type=$("service").value;
+const legs=Number($("legs").value);
+const outbound=$("miles").valueAsNumber;
+const back=legs===2?$("returnMiles").valueAsNumber:0;
+const waiting=$("waiting").valueAsNumber;
+
+if([outbound,back,waiting].some(
+n=>!Number.isFinite(n)||n<0
+)){
+$("details").textContent="Enter valid mileage and waiting time.";
+$("total").textContent="--";
+return null;
+}
+
+const urgent=hours<rates.hours;
+const pickup=(rates[type+"p"]+
+(urgent?rates.urgent:0))*legs;
+
+const mileage=(outbound+back)*
+rates[type+"m"]*
+(urgent?rates.multiplier:1);
+
+const wait=Math.ceil(
+waiting/rates.interval
+)*rates.wait;
+
+const total=pickup+mileage+wait;
+
+$("details").textContent=
+(urgent?"URGENT BOOKING":"STANDARD BOOKING")+
+" | Pickup: "+money(pickup)+
+" | Mileage: "+money(mileage)+
+" | Waiting: "+money(wait);
+
+$("total").textContent=money(total);
+
+return {
+total,
+fee:rates[type+"c"],
+threshold:rates.hours,
+urgent
+};
+}
+
+function book(){
+const quote=calculate();
+if(!quote)return;
+
+bookings.push({
+...quote,
+facility:$("facility").value,
+origin:$("origin").value,
+destination:$("destination").value,
+pickup:$("pickup").value,
+status:"Pending"
+});
+
+persist();
+$("message").textContent=
+"Booking saved locally. Pending admin approval.";
+render();
+}
+
+function persist(){
+localStorage.setItem(
+"witchersBookings",JSON.stringify(bookings)
+);
+}
+
+function changeStatus(index,status){
+const b=bookings[index];
+
+if(status==="Cancelled"){
+const hours=(new Date(b.pickup)-Date.now())/3600000;
+b.total=hours>=b.threshold?0:b.fee;
+}
+
+if(status==="No-show"){
+b.total=b.fee;
+}
+
+b.status=status;
+persist();
+render();
+}
+
+function render(){
+$("settings").replaceChildren();
+
+for(const key in labels){
+const label=document.createElement("label");
+label.textContent=labels[key];
+
+const input=document.createElement("input");
+input.type="number";
+input.step="any";
+input.min=key==="interval"?1:0;
+input.id="rate_"+key;
+input.value=rates[key];
+
+label.append(input);
+$("settings").append(label);
+}
+
+$("requests").replaceChildren();
+
+bookings.forEach((b,i)=>{
+const article=document.createElement("article");
+
+article.textContent=
+b.facility+" | "+b.pickup+
+" | "+money(b.total)+" | "+b.status;
+
+const actions=b.status==="Pending"?
+["Approved","Declined","Cancelled"]:
+b.status==="Approved"?
+["Completed","Cancelled","No-show"]:[];
+
+actions.forEach(status=>{
+const button=document.createElement("button");
+button.textContent=status;
+button.onclick=()=>changeStatus(i,status);
+article.append(button);
+});
+
+$("requests").append(article);
+});
+}
+
+function saveRates(){
+const next={};
+
+for(const key in labels){
+const value=$("rate_"+key).valueAsNumber;
+
+if(!Number.isFinite(value)||value<0||
+(key==="interval"&&value<=0)){
+alert("Invalid rate");
+return;
+}
+
+next[key]=value;
+}
+
+rates=next;
+
+localStorage.setItem(
+"witchersRates",JSON.stringify(rates)
+);
+
+calculate();
+alert("Rates saved");
+}
+
+const date=new Date(Date.now()+72*3600000);
+date.setMinutes(date.getMinutes()-date.getTimezoneOffset());
+$("pickup").value=date.toISOString().slice(0,16);
+
+render();
+calculate();
+</script>
+</body>
+</html>
